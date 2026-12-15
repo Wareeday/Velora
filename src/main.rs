@@ -1,4 +1,6 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod ai;
+mod console;
 mod theme;
 use eframe::egui::*;
 use std::{
@@ -19,6 +21,28 @@ fn offset(s: &str, n: usize) -> usize {
     s.char_indices().nth(n).map_or(s.len(), |p| p.0)
 }
 impl Doc {
+    fn word_completion(&self) -> Option<String> {
+        let prefix = self.prefix();
+        let separator = |c: char| !c.is_alphanumeric() && c != '_';
+        let token = prefix.rsplit(separator).next()?;
+        if token.chars().count() < 3 {
+            return None;
+        }
+        let keywords=match self.path.extension().and_then(|e|e.to_str()){
+Some("rs")=>"println!() format!() String Vec::new() Option Result Some None struct impl async return",
+Some("py")=>"print() import return range() enumerate() isinstance() lambda class",
+Some("js"|"jsx"|"ts"|"tsx")=>"console.log() function const return document.querySelector() async await export",
+_=>""
+};
+        prefix
+            .rsplit(separator)
+            .chain(keywords.split_whitespace())
+            .find_map(|w| {
+                w.strip_prefix(token)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
+    }
     fn prefix(&self) -> String {
         self.body
             .chars()
@@ -30,12 +54,25 @@ impl Doc {
         self.body.insert_str(offset(&self.body, self.pos), s);
         self.pos += s.chars().count()
     }
+    fn write_atomic(&self) -> std::io::Result<()> {
+        use std::io::Write;
+        let info = fs::symlink_metadata(&self.path)?;
+        if !info.is_file() || info.permissions().readonly() {
+            return Err(std::io::Error::other("Select a writable regular file"));
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(self.path.parent().unwrap())?;
+        tmp.write_all(self.body.as_bytes())?;
+        tmp.as_file().set_permissions(info.permissions())?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(&self.path)?;
+        Ok(())
+    }
     fn save(&mut self) -> Result<(), String> {
         if self.saved != self.body {
             if fs::read_to_string(&self.path).map_err(|e| e.to_string())? != self.saved {
                 return Err("File changed on disk. Save cancelled.".into());
             }
-            fs::write(&self.path, &self.body).map_err(|e| e.to_string())?;
+            self.write_atomic().map_err(|e| e.to_string())?;
             self.saved = self.body.clone();
         }
         Ok(())
@@ -43,6 +80,14 @@ impl Doc {
 }
 #[derive(Default)]
 struct Studio {
+    console: console::Console,
+    folder: String,
+    picker: bool,
+    find: bool,
+    needle: String,
+    replacement: String,
+    auto: bool,
+    due: Option<std::time::Instant>,
     root: PathBuf,
     dir: PathBuf,
     files: Vec<PathBuf>,
@@ -192,14 +237,41 @@ impl Studio {
         let mut complete = ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Space));
         let mut accept =
             self.valid() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab));
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+            self.find = !self.find
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
+            self.picker = true
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            self.target = None;
+            self.answer.clear();
+            self.commit = false;
+            self.find = false;
+            self.picker = false;
+            self.due = None
+        }
         TopBottomPanel::top("brand").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.set_height(48.);
-                ui.heading(RichText::new("  ◇  V E L O R A    ").color(MINT).strong());
+                ui.heading(RichText::new("  V E L O R A    ").color(MINT).strong());
+                if ui.button("Open folder").clicked() {
+                    self.picker = true
+                }
+                if ui.button("Find").clicked() {
+                    self.find = !self.find
+                }
+                if ui.button("Console").clicked() {
+                    self.console.open = !self.console.open
+                }
+                if ui.button("Git status").clicked() {
+                    self.console
+                        .run(ctx, &self.root, "git status --short --branch".into())
+                }
                 ui.weak(self.root.file_name().unwrap_or_default().to_string_lossy());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     save |= ui.button(" Save file ").clicked();
-                    ui.weak("0.1   /   ALPHA   ");
+                    ui.weak("0.2   /   ALPHA   ");
                 });
             });
         });
@@ -209,6 +281,33 @@ impl Studio {
                 ui.label(&self.status);
             });
         });
+        self.console.show(ctx, &self.root);
+        if self.picker {
+            Window::new("Open project folder")
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    ui.label("Enter an absolute folder path");
+                    ui.add(TextEdit::singleline(&mut self.folder).desired_width(460.));
+                    if self.docs.iter().any(|d| d.body != d.saved) {
+                        ui.label("Save all edits before switching projects.");
+                    } else if self.pending.is_none() && ui.button("Open").clicked() {
+                        match PathBuf::from(&self.folder).canonicalize() {
+                            Ok(path) if path.is_dir() && fs::read_dir(&path).is_ok() => {
+                                *self = Studio {
+                                    root: path.clone(),
+                                    folder: path.display().to_string(),
+                                    ..Default::default()
+                                };
+                                self.browse(path);
+                            }
+                            _ => self.status = "Could not open folder".into(),
+                        }
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.picker = false
+                    }
+                });
+        }
         SidePanel::left("tree").default_width(195.).show(ctx, |ui| {
             ui.add_space(14.);
             ui.colored_label(IRIS, "  EXPLORER");
@@ -269,7 +368,7 @@ impl Studio {
         });
         SidePanel::right("ai").default_width(255.).show(ctx, |ui| {
             ui.add_space(12.);
-            ui.heading(RichText::new("✦  Velora AI").color(IRIS));
+            ui.heading(RichText::new("Velora AI").color(IRIS));
             ui.add_space(10.);
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.cloud, false, "Ollama");
@@ -282,6 +381,7 @@ impl Studio {
                 );
             } else {
                 ui.weak("On this device  ·  port 11434");
+                ui.checkbox(&mut self.auto, "Auto-complete locally");
             }
             ui.add_space(16.);
             ui.label("Write a comment, start a new line and request code.");
@@ -336,7 +436,12 @@ impl Studio {
             self.answer.clear();
             self.status = "Inserted".into()
         }
+        let ghost = self
+            .valid()
+            .then(|| self.answer.lines().next().unwrap_or("").to_owned());
+        let mut offline = None;
         CentralPanel::default().show(ctx, |ui| {
+            let mut close = false;
             ScrollArea::horizontal().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for (i, d) in self.docs.iter().enumerate() {
@@ -353,10 +458,47 @@ impl Studio {
                         {
                             self.active = i
                         }
+                        if i == self.active
+                            && d.body == d.saved
+                            && ui.small_button("×").on_hover_text("Close tab").clicked()
+                        {
+                            close = true
+                        }
                     }
                 });
             });
+            if let Some(d) = self.docs.get(self.active) {
+                if d.body == d.saved && close {
+                    self.target = None;
+                    self.docs.remove(self.active);
+                    self.active = self.active.saturating_sub(1);
+                }
+            }
             if let Some(d) = self.docs.get_mut(self.active) {
+                if self.find {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            TextEdit::singleline(&mut self.needle)
+                                .hint_text("Find")
+                                .desired_width(130.),
+                        );
+                        ui.add(
+                            TextEdit::singleline(&mut self.replacement)
+                                .hint_text("Replace")
+                                .desired_width(130.),
+                        );
+                        if !self.needle.is_empty() {
+                            ui.label(format!("{} matches", d.body.matches(&self.needle).count()));
+                            if ui.button("Replace all").clicked() {
+                                d.body = d.body.replace(&self.needle, &self.replacement);
+                                d.pos = 0;
+                            }
+                        }
+                        if ui.button("×").clicked() {
+                            self.find = false
+                        }
+                    });
+                }
                 if save {
                     self.status = d.save().err().unwrap_or("Saved".into())
                 }
@@ -393,6 +535,33 @@ impl Studio {
                             .desired_width(f32::INFINITY)
                             .desired_rows(32)
                             .show(ui);
+                        if out.response.changed()
+                            && !self.auto
+                            && self.pending.is_none()
+                            && !self.commit
+                        {
+                            if let Some(c) = out.cursor_range {
+                                d.pos = c.primary.ccursor.index;
+                                if c.is_empty()
+                                    && d.body[offset(&d.body, d.pos)..]
+                                        .lines()
+                                        .next()
+                                        .unwrap_or("")
+                                        .is_empty()
+                                {
+                                    offline =
+                                        d.word_completion().map(|s| (s, d.pos, d.body.clone()));
+                                }
+                            }
+                        }
+                        if out.response.changed() && self.auto && !self.cloud {
+                            self.due = Some(
+                                std::time::Instant::now() + std::time::Duration::from_millis(750),
+                            );
+                        }
+                        if !out.response.has_focus() {
+                            self.due = None;
+                        }
                         if accept && self.answer.is_empty() {
                             out.state
                                 .cursor
@@ -402,18 +571,59 @@ impl Studio {
                             out.state.store(ctx, out.response.id);
                             out.response.request_focus();
                         } else if let Some(c) = out.cursor_range {
-                            d.pos = c.primary.ccursor.index
+                            d.pos = c.primary.ccursor.index;
+                            if let Some(hint) = &ghost {
+                                if out.response.has_focus()
+                                    && !out.response.changed()
+                                    && c.is_empty()
+                                    && d.body[offset(&d.body, d.pos)..]
+                                        .lines()
+                                        .next()
+                                        .unwrap_or("")
+                                        .is_empty()
+                                {
+                                    let pt = out.galley_pos
+                                        + out.galley.pos_from_cursor(&c.primary).min.to_vec2();
+                                    ui.painter().with_clip_rect(out.text_clip_rect).text(
+                                        pt,
+                                        Align2::LEFT_TOP,
+                                        hint,
+                                        FontId::monospace(15.),
+                                        Color32::from_rgb(137, 140, 165),
+                                    );
+                                }
+                            }
                         }
                     });
                 });
             } else {
                 ui.vertical_centered(|ui| {
                     ui.add_space(110.);
-                    ui.heading(RichText::new("◇   Welcome to Velora").size(28.).color(MINT));
+                    ui.heading(RichText::new("Welcome to Velora").size(28.).color(MINT));
                     ui.label("Choose a file or create one in Explorer.");
                 });
             }
         });
+        if let Some((s, pos, body)) = offline {
+            self.target = Some((self.active, pos, body));
+            self.answer = s;
+            self.status = "Offline completion · Tab to insert".into();
+            ctx.request_repaint();
+        }
+        if self.cloud || !self.auto || complete {
+            self.due = None
+        }
+        if let Some(t) = self.due {
+            let wait = t.saturating_duration_since(std::time::Instant::now());
+            if wait.is_zero() {
+                if self.pending.is_none() {
+                    complete = true;
+                    self.due = None;
+                }
+            } else {
+                ctx.request_repaint_after(wait);
+            }
+        }
         if complete {
             self.request(ctx, false)
         }
@@ -427,6 +637,7 @@ fn main() -> eframe::Result {
         .canonicalize()
         .expect("Project folder");
     let mut app = Studio {
+        folder: root.display().to_string(),
         root: root.clone(),
         status: "Ready".into(),
         ..Default::default()
@@ -443,11 +654,21 @@ fn main() -> eframe::Result {
         },
         Box::new(|cc| {
             let mut v = Visuals::dark();
+            v.widgets.inactive.weak_bg_fill = Color32::from_rgb(44, 47, 69);
+            v.widgets.hovered.weak_bg_fill = Color32::from_rgb(67, 68, 99);
+            v.override_text_color = None;
+            v.widgets.inactive.fg_stroke.color = Color32::from_rgb(219, 220, 237);
+            v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(202, 205, 224);
             v.panel_fill = Color32::from_rgb(23, 24, 37);
             v.extreme_bg_color = Color32::from_rgb(15, 16, 26);
             v.selection.bg_fill = Color32::from_rgb(73, 59, 120);
             cc.egui_ctx.set_visuals(v);
             cc.egui_ctx.style_mut(|s| {
+                s.spacing.item_spacing = vec2(7., 6.);
+                s.text_styles
+                    .insert(TextStyle::Body, FontId::proportional(14.));
+                s.text_styles
+                    .insert(TextStyle::Button, FontId::proportional(14.));
                 s.spacing.button_padding = vec2(9., 7.);
                 s.text_styles
                     .insert(TextStyle::Monospace, FontId::monospace(15.));
@@ -502,4 +723,17 @@ fn protects_external_edits() {
     assert!(doc.save().is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "external");
     fs::remove_file(path).unwrap();
+}
+#[test]
+fn offline_completion() {
+    let mut doc = Doc {
+        path: "demo.py".into(),
+        body: "pri".into(),
+        pos: 3,
+        ..Default::default()
+    };
+    assert_eq!(doc.word_completion().as_deref(), Some("nt()"));
+    doc.body = "customer_id = 1\ncust".into();
+    doc.pos = doc.body.chars().count();
+    assert_eq!(doc.word_completion().as_deref(), Some("omer_id"));
 }

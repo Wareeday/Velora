@@ -14,3 +14,19 @@ jobs:
       - run: cargo +stable fmt --check
       - run: cargo +stable test --locked
       - run: cargo +stable build --release --locked
+      - if: runner.os == 'Linux'
+        run: sh packaging/linux.sh
+      - if: runner.os == 'macOS'
+        run: sh packaging/mac.sh
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist
+          Compress-Archive -Path target/release/velora.exe,README.md,LICENSE -DestinationPath dist/Velora-Windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Velora-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            dist/*.zip
+            dist/*.deb
+          if-no-files-found: error
