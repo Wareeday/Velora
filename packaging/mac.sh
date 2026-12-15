@@ -9,7 +9,7 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>velora</string>
 <key>CFBundleIdentifier</key><string>org.velora.editor</string>
 <key>CFBundleName</key><string>Velora</string>
-<key>CFBundleVersion</key><string>0.2.0</string>
+<key>CFBundleVersion</key><string>0.3.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

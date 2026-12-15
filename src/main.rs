@@ -1,6 +1,10 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod ai;
+mod assistant;
 mod console;
+mod lsp;
+mod market;
+mod terminal;
 mod theme;
 use eframe::egui::*;
 use std::{
@@ -80,6 +84,11 @@ _=>""
 }
 #[derive(Default)]
 struct Studio {
+    assistant: assistant::Assistant,
+    market: market::Market,
+    term: Option<terminal::Terminal>,
+    debug: Option<terminal::Terminal>,
+
     console: console::Console,
     folder: String,
     picker: bool,
@@ -253,35 +262,105 @@ impl Studio {
         }
         TopBottomPanel::top("brand").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.set_height(48.);
-                ui.heading(RichText::new("  V E L O R A    ").color(MINT).strong());
+                ui.set_height(55.);
+                let (rect, _) = ui.allocate_exact_size(vec2(33., 33.), Sense::hover());
+                ui.painter()
+                    .rect_filled(rect, 9., Color32::from_rgb(39, 49, 66));
+                let pt = |x, y| rect.min + vec2(x, y);
+                ui.painter()
+                    .line_segment([pt(7., 8.), pt(16., 25.)], Stroke::new(4_f32, IRIS));
+                ui.painter()
+                    .line_segment([pt(16., 25.), pt(26., 7.)], Stroke::new(4_f32, MINT));
+                ui.heading(
+                    RichText::new("Velora")
+                        .strong()
+                        .size(22.)
+                        .color(Color32::WHITE),
+                );
+                ui.add_space(16.);
                 if ui.button("Open folder").clicked() {
                     self.picker = true
                 }
                 if ui.button("Find").clicked() {
                     self.find = !self.find
                 }
-                if ui.button("Console").clicked() {
-                    self.console.open = !self.console.open
+                if ui.button("Terminal").clicked() {
+                    if let Some(t) = &mut self.term {
+                        t.visible = !t.visible
+                    } else {
+                        match terminal::Terminal::start(ctx, &self.root, None) {
+                            Ok(t) => self.term = Some(t),
+                            Err(e) => self.status = e.to_string(),
+                        }
+                    }
+                }
+                if ui
+                    .button("Debug")
+                    .on_hover_text("Start pdb on a trusted, saved Python file")
+                    .clicked()
+                {
+                    if let Some(t) = &mut self.debug {
+                        t.visible = !t.visible
+                    } else if let Some(d) = self.docs.get(self.active).filter(|d| {
+                        d.body == d.saved && d.path.extension().is_some_and(|x| x == "py")
+                    }) {
+                        match terminal::Terminal::start(ctx, &self.root, Some(&d.path)) {
+                            Ok(t) => self.debug = Some(t),
+                            Err(e) => self.status = e.to_string(),
+                        }
+                    } else {
+                        self.status =
+                            "Open and save a trusted Python file to start debugging.".into()
+                    }
                 }
                 if ui.button("Git status").clicked() {
                     self.console
                         .run(ctx, &self.root, "git status --short --branch".into())
                 }
-                ui.weak(self.root.file_name().unwrap_or_default().to_string_lossy());
+                if ui.button("Extensions").clicked() {
+                    self.market.open = true
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    save |= ui.button(" Save file ").clicked();
-                    ui.weak("0.2   /   ALPHA   ");
+                    save |= ui
+                        .add(
+                            Button::new(
+                                RichText::new("  Save file  ")
+                                    .strong()
+                                    .color(Color32::from_rgb(9, 31, 36)),
+                            )
+                            .fill(MINT),
+                        )
+                        .clicked();
+                    ui.weak("v0.3   ");
                 });
             });
         });
         TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(MINT, if self.cloud { " CLOUD " } else { " LOCAL " });
+                ui.set_min_height(26.);
+                ui.colored_label(MINT, if self.cloud { "  CLOUD  " } else { "  LOCAL  " });
+                ui.separator();
                 ui.label(&self.status);
+                if let Some(d) = self.docs.get(self.active) {
+                    let before = &d.body[..offset(&d.body, d.pos)];
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.weak(format!(
+                            "Ln {}    Col {}     UTF-8    ",
+                            before.matches('\n').count() + 1,
+                            before.rsplit('\n').next().unwrap().chars().count() + 1
+                        ));
+                    });
+                }
             });
         });
         self.console.show(ctx, &self.root);
+        if self.term.as_mut().is_some_and(|t| t.show(ctx)) {
+            self.term = None
+        }
+        if self.debug.as_mut().is_some_and(|t| t.show(ctx)) {
+            self.debug = None
+        }
+        self.market.show(ctx, self.docs.get_mut(self.active));
         if self.picker {
             Window::new("Open project folder")
                 .collapsible(false)
@@ -295,6 +374,7 @@ impl Studio {
                             Ok(path) if path.is_dir() && fs::read_dir(&path).is_ok() => {
                                 *self = Studio {
                                     root: path.clone(),
+                                    market: market::Market::load(),
                                     folder: path.display().to_string(),
                                     ..Default::default()
                                 };
@@ -310,7 +390,20 @@ impl Studio {
         }
         SidePanel::left("tree").default_width(195.).show(ctx, |ui| {
             ui.add_space(14.);
-            ui.colored_label(IRIS, "  EXPLORER");
+            ui.horizontal(|ui| {
+                ui.colored_label(IRIS, RichText::new("  WORKSPACE").strong().size(12.));
+                if ui.small_button("Refresh").clicked() {
+                    self.browse(self.dir.clone())
+                }
+            });
+            ui.add_space(10.);
+            ui.heading(
+                self.dir
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .as_ref(),
+            );
             ui.add_space(10.);
             if self.dir != self.root && ui.button("←  Parent").clicked() {
                 self.browse(self.dir.parent().unwrap().to_owned())
@@ -346,9 +439,9 @@ impl Studio {
                         .selectable_label(
                             self.docs.get(self.active).is_some_and(|d| d.path == *p),
                             RichText::new(if folder {
-                                format!("›   {name}")
+                                format!("+   {name}")
                             } else {
-                                format!("    {name}")
+                                format!("  ·   {name}")
                             })
                             .color(if folder {
                                 IRIS
@@ -366,9 +459,22 @@ impl Studio {
                 self.open(p)
             }
         });
-        SidePanel::right("ai").default_width(255.).show(ctx, |ui| {
+        SidePanel::right("ai").default_width(302.).show(ctx, |ui| {
             ui.add_space(12.);
-            ui.heading(RichText::new("Velora AI").color(IRIS));
+            ui.heading(RichText::new("Assistant").size(19.).strong());
+            ui.add_space(5.);
+            ui.horizontal(|ui| {
+                for (i, title) in ["Code", "Agent", "LSP"].iter().enumerate() {
+                    ui.selectable_value(&mut self.assistant.tab, i, *title);
+                }
+            });
+            ui.add_space(8.);
+            ui.separator();
+            if self.assistant.tab == 2 {
+                self.assistant
+                    .panel(ui, &mut self.docs, self.active, &self.root, false, "");
+                return;
+            }
             ui.add_space(10.);
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.cloud, false, "Ollama");
@@ -381,12 +487,42 @@ impl Studio {
                 );
             } else {
                 ui.weak("On this device  ·  port 11434");
-                ui.checkbox(&mut self.auto, "Auto-complete locally");
+                if self.assistant.tab == 0 {
+                    ui.checkbox(&mut self.auto, "Auto-complete locally");
+                }
             }
             ui.add_space(16.);
-            ui.label("Write a comment, start a new line and request code.");
+            if self.assistant.tab == 1 {
+                let trace = self
+                    .debug
+                    .as_ref()
+                    .or(self.term.as_ref())
+                    .map(|t| t.contents())
+                    .unwrap_or_default();
+                self.assistant.panel(
+                    ui,
+                    &mut self.docs,
+                    self.active,
+                    &self.root,
+                    self.cloud,
+                    &trace,
+                );
+                return;
+            }
+            Frame::new()
+                .fill(Color32::from_rgb(32, 40, 60))
+                .corner_radius(10.)
+                .inner_margin(14.)
+                .show(ui, |ui| {
+                    ui.colored_label(MINT, RichText::new("Code completion").strong());
+                    ui.label("Write a comment or start a line. Press Tab to accept a suggestion.");
+                    if ui.button("Complete code    Ctrl+Space").clicked() {
+                        complete = true
+                    }
+                });
+            ui.add_space(12.);
+            ui.colored_label(IRIS, RichText::new("SOURCE CONTROL").strong().size(12.));
             ui.add_enabled_ui(self.pending.is_none(), |ui| {
-                complete |= ui.button("Complete code   Ctrl+Space").clicked();
                 if ui.button("Quick commit draft · offline").clicked() {
                     self.target = None;
                     self.commit = true;
@@ -440,170 +576,180 @@ impl Studio {
             .valid()
             .then(|| self.answer.lines().next().unwrap_or("").to_owned());
         let mut offline = None;
-        CentralPanel::default().show(ctx, |ui| {
-            let mut close = false;
-            ScrollArea::horizontal().show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (i, d) in self.docs.iter().enumerate() {
-                        if ui
-                            .selectable_label(
-                                i == self.active,
-                                format!(
-                                    " {} {} ",
-                                    d.path.file_name().unwrap().to_string_lossy(),
-                                    if d.saved != d.body { "•" } else { "" }
-                                ),
-                            )
-                            .clicked()
-                        {
-                            self.active = i
+        CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(Color32::from_rgb(14, 18, 29))
+                    .inner_margin(12.),
+            )
+            .show(ctx, |ui| {
+                let mut close = false;
+                ScrollArea::horizontal().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (i, d) in self.docs.iter().enumerate() {
+                            if ui
+                                .selectable_label(
+                                    i == self.active,
+                                    format!(
+                                        " {} {} ",
+                                        d.path.file_name().unwrap().to_string_lossy(),
+                                        if d.saved != d.body { "•" } else { "" }
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                self.active = i
+                            }
+                            if i == self.active
+                                && d.body == d.saved
+                                && ui.small_button("×").on_hover_text("Close tab").clicked()
+                            {
+                                close = true
+                            }
                         }
-                        if i == self.active
-                            && d.body == d.saved
-                            && ui.small_button("×").on_hover_text("Close tab").clicked()
-                        {
-                            close = true
-                        }
+                    });
+                });
+                if let Some(d) = self.docs.get(self.active) {
+                    if d.body == d.saved && close {
+                        self.target = None;
+                        self.docs.remove(self.active);
+                        self.active = self.active.saturating_sub(1);
                     }
-                });
-            });
-            if let Some(d) = self.docs.get(self.active) {
-                if d.body == d.saved && close {
-                    self.target = None;
-                    self.docs.remove(self.active);
-                    self.active = self.active.saturating_sub(1);
                 }
-            }
-            if let Some(d) = self.docs.get_mut(self.active) {
-                if self.find {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add(
-                            TextEdit::singleline(&mut self.needle)
-                                .hint_text("Find")
-                                .desired_width(130.),
-                        );
-                        ui.add(
-                            TextEdit::singleline(&mut self.replacement)
-                                .hint_text("Replace")
-                                .desired_width(130.),
-                        );
-                        if !self.needle.is_empty() {
-                            ui.label(format!("{} matches", d.body.matches(&self.needle).count()));
-                            if ui.button("Replace all").clicked() {
-                                d.body = d.body.replace(&self.needle, &self.replacement);
-                                d.pos = 0;
-                            }
-                        }
-                        if ui.button("×").clicked() {
-                            self.find = false
-                        }
-                    });
-                }
-                if save {
-                    self.status = d.save().err().unwrap_or("Saved".into())
-                }
-                ui.separator();
-                ui.weak(
-                    d.path
-                        .strip_prefix(&self.root)
-                        .unwrap_or(&d.path)
-                        .display()
-                        .to_string(),
-                );
-                ui.add_space(10.);
-                ScrollArea::both().id_salt(&d.path).show(ui, |ui| {
-                    ui.horizontal_top(|ui| {
-                        let rows = d.body.matches('\n').count() + 1;
-                        ui.label(
-                            RichText::new(
-                                (1..=rows)
-                                    .map(|i| format!("{i:3}"))
-                                    .collect::<Vec<_>>()
-                                    .join("\n"),
-                            )
-                            .monospace()
-                            .weak(),
-                        );
-                        let mut layout = |ui: &Ui, text: &str, _: f32| {
-                            ui.fonts(|f| f.layout_job(theme::highlight(text)))
-                        };
-                        let mut out = TextEdit::multiline(&mut d.body)
-                            .id_salt(&d.path)
-                            .code_editor()
-                            .layouter(&mut layout)
-                            .margin(0.)
-                            .desired_width(f32::INFINITY)
-                            .desired_rows(32)
-                            .show(ui);
-                        if out.response.changed()
-                            && !self.auto
-                            && self.pending.is_none()
-                            && !self.commit
-                        {
-                            if let Some(c) = out.cursor_range {
-                                d.pos = c.primary.ccursor.index;
-                                if c.is_empty()
-                                    && d.body[offset(&d.body, d.pos)..]
-                                        .lines()
-                                        .next()
-                                        .unwrap_or("")
-                                        .is_empty()
-                                {
-                                    offline =
-                                        d.word_completion().map(|s| (s, d.pos, d.body.clone()));
-                                }
-                            }
-                        }
-                        if out.response.changed() && self.auto && !self.cloud {
-                            self.due = Some(
-                                std::time::Instant::now() + std::time::Duration::from_millis(750),
+                if let Some(d) = self.docs.get_mut(self.active) {
+                    if self.find {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.add(
+                                TextEdit::singleline(&mut self.needle)
+                                    .hint_text("Find")
+                                    .desired_width(130.),
                             );
-                        }
-                        if !out.response.has_focus() {
-                            self.due = None;
-                        }
-                        if accept && self.answer.is_empty() {
-                            out.state
-                                .cursor
-                                .set_char_range(Some(text::CCursorRange::one(text::CCursor::new(
-                                    d.pos,
-                                ))));
-                            out.state.store(ctx, out.response.id);
-                            out.response.request_focus();
-                        } else if let Some(c) = out.cursor_range {
-                            d.pos = c.primary.ccursor.index;
-                            if let Some(hint) = &ghost {
-                                if out.response.has_focus()
-                                    && !out.response.changed()
-                                    && c.is_empty()
-                                    && d.body[offset(&d.body, d.pos)..]
-                                        .lines()
-                                        .next()
-                                        .unwrap_or("")
-                                        .is_empty()
-                                {
-                                    let pt = out.galley_pos
-                                        + out.galley.pos_from_cursor(&c.primary).min.to_vec2();
-                                    ui.painter().with_clip_rect(out.text_clip_rect).text(
-                                        pt,
-                                        Align2::LEFT_TOP,
-                                        hint,
-                                        FontId::monospace(15.),
-                                        Color32::from_rgb(137, 140, 165),
-                                    );
+                            ui.add(
+                                TextEdit::singleline(&mut self.replacement)
+                                    .hint_text("Replace")
+                                    .desired_width(130.),
+                            );
+                            if !self.needle.is_empty() {
+                                ui.label(format!(
+                                    "{} matches",
+                                    d.body.matches(&self.needle).count()
+                                ));
+                                if ui.button("Replace all").clicked() {
+                                    d.body = d.body.replace(&self.needle, &self.replacement);
+                                    d.pos = 0;
                                 }
                             }
-                        }
+                            if ui.button("×").clicked() {
+                                self.find = false
+                            }
+                        });
+                    }
+                    if save {
+                        self.status = d.save().err().unwrap_or("Saved".into())
+                    }
+                    ui.separator();
+                    ui.weak(
+                        d.path
+                            .strip_prefix(&self.root)
+                            .unwrap_or(&d.path)
+                            .display()
+                            .to_string(),
+                    );
+                    ui.add_space(10.);
+                    ScrollArea::both().id_salt(&d.path).show(ui, |ui| {
+                        ui.horizontal_top(|ui| {
+                            let rows = d.body.matches('\n').count() + 1;
+                            ui.label(
+                                RichText::new(
+                                    (1..=rows)
+                                        .map(|i| format!("{i:3}"))
+                                        .collect::<Vec<_>>()
+                                        .join("\n"),
+                                )
+                                .monospace()
+                                .weak(),
+                            );
+                            let mut layout = |ui: &Ui, text: &str, _: f32| {
+                                ui.fonts(|f| f.layout_job(theme::highlight(text)))
+                            };
+                            let mut out = TextEdit::multiline(&mut d.body)
+                                .id_salt(&d.path)
+                                .code_editor()
+                                .layouter(&mut layout)
+                                .margin(0.)
+                                .desired_width(f32::INFINITY)
+                                .desired_rows(32)
+                                .show(ui);
+                            if out.response.changed()
+                                && !self.auto
+                                && self.pending.is_none()
+                                && !self.commit
+                            {
+                                if let Some(c) = out.cursor_range {
+                                    d.pos = c.primary.ccursor.index;
+                                    if c.is_empty()
+                                        && d.body[offset(&d.body, d.pos)..]
+                                            .lines()
+                                            .next()
+                                            .unwrap_or("")
+                                            .is_empty()
+                                    {
+                                        offline =
+                                            d.word_completion().map(|s| (s, d.pos, d.body.clone()));
+                                    }
+                                }
+                            }
+                            if out.response.changed() && self.auto && !self.cloud {
+                                self.due = Some(
+                                    std::time::Instant::now()
+                                        + std::time::Duration::from_millis(750),
+                                );
+                            }
+                            if !out.response.has_focus() {
+                                self.due = None;
+                            }
+                            if accept && self.answer.is_empty() {
+                                out.state
+                                    .cursor
+                                    .set_char_range(Some(text::CCursorRange::one(
+                                        text::CCursor::new(d.pos),
+                                    )));
+                                out.state.store(ctx, out.response.id);
+                                out.response.request_focus();
+                            } else if let Some(c) = out.cursor_range {
+                                d.pos = c.primary.ccursor.index;
+                                if let Some(hint) = &ghost {
+                                    if out.response.has_focus()
+                                        && !out.response.changed()
+                                        && c.is_empty()
+                                        && d.body[offset(&d.body, d.pos)..]
+                                            .lines()
+                                            .next()
+                                            .unwrap_or("")
+                                            .is_empty()
+                                    {
+                                        let pt = out.galley_pos
+                                            + out.galley.pos_from_cursor(&c.primary).min.to_vec2();
+                                        ui.painter().with_clip_rect(out.text_clip_rect).text(
+                                            pt,
+                                            Align2::LEFT_TOP,
+                                            hint,
+                                            FontId::monospace(15.),
+                                            Color32::from_rgb(137, 140, 165),
+                                        );
+                                    }
+                                }
+                            }
+                        });
                     });
-                });
-            } else {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(110.);
-                    ui.heading(RichText::new("Welcome to Velora").size(28.).color(MINT));
-                    ui.label("Choose a file or create one in Explorer.");
-                });
-            }
-        });
+                } else {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(110.);
+                        ui.heading(RichText::new("Welcome to Velora").size(28.).color(MINT));
+                        ui.label("Choose a file or create one in Explorer.");
+                    });
+                }
+            });
         if let Some((s, pos, body)) = offline {
             self.target = Some((self.active, pos, body));
             self.answer = s;
@@ -637,6 +783,7 @@ fn main() -> eframe::Result {
         .canonicalize()
         .expect("Project folder");
     let mut app = Studio {
+        market: market::Market::load(),
         folder: root.display().to_string(),
         root: root.clone(),
         status: "Ready".into(),
@@ -656,12 +803,15 @@ fn main() -> eframe::Result {
             let mut v = Visuals::dark();
             v.widgets.inactive.weak_bg_fill = Color32::from_rgb(44, 47, 69);
             v.widgets.hovered.weak_bg_fill = Color32::from_rgb(67, 68, 99);
+            v.widgets.inactive.corner_radius = CornerRadius::same(7);
+            v.widgets.hovered.corner_radius = CornerRadius::same(7);
+            v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, Color32::from_rgb(42, 49, 69));
             v.override_text_color = None;
             v.widgets.inactive.fg_stroke.color = Color32::from_rgb(219, 220, 237);
             v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(202, 205, 224);
-            v.panel_fill = Color32::from_rgb(23, 24, 37);
-            v.extreme_bg_color = Color32::from_rgb(15, 16, 26);
-            v.selection.bg_fill = Color32::from_rgb(73, 59, 120);
+            v.panel_fill = Color32::from_rgb(21, 26, 41);
+            v.extreme_bg_color = Color32::from_rgb(14, 18, 29);
+            v.selection.bg_fill = Color32::from_rgb(64, 58, 112);
             cc.egui_ctx.set_visuals(v);
             cc.egui_ctx.style_mut(|s| {
                 s.spacing.item_spacing = vec2(7., 6.);
@@ -669,7 +819,7 @@ fn main() -> eframe::Result {
                     .insert(TextStyle::Body, FontId::proportional(14.));
                 s.text_styles
                     .insert(TextStyle::Button, FontId::proportional(14.));
-                s.spacing.button_padding = vec2(9., 7.);
+                s.spacing.button_padding = vec2(10., 8.);
                 s.text_styles
                     .insert(TextStyle::Monospace, FontId::monospace(15.));
             });

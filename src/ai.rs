@@ -24,6 +24,17 @@ pub fn staged(root: &Path) -> Result<String, String> {
         .collect())
 }
 pub fn ask(cloud: bool, commit: bool, input: String) -> Result<String, String> {
+    custom(
+        cloud,
+        if commit {
+            "Write one short conventional commit subject. Output the subject only."
+        } else {
+            "Continue code at the cursor. Implement the last comment. Output only new code without markdown or repeated prefix."
+        },
+        input,
+    )
+}
+pub fn custom(cloud: bool, instruction: &str, input: String) -> Result<String, String> {
     let (url, model) = if cloud {
         (
             env::var("VELORA_URL").unwrap_or("https://api.openai.com/v1/chat/completions".into()),
@@ -47,20 +58,15 @@ pub fn ask(cloud: bool, commit: bool, input: String) -> Result<String, String> {
         let key = env::var("VELORA_API_KEY").map_err(|_| "Set VELORA_API_KEY first")?;
         req = req.set("Authorization", &format!("Bearer {key}"));
     }
-    generate(req, model, commit, input)
+    generate(req, model, instruction, input)
 }
 fn generate(
     req: ureq::Request,
     model: String,
-    commit: bool,
+    instruction: &str,
     input: String,
 ) -> Result<String, String> {
-    let instruction = if commit {
-        "Write only one short conventional commit subject for this staged diff."
-    } else {
-        "Continue the code at the cursor. Implement the last comment if applicable. Output only new code, no markdown or repeated prefix."
-    };
-    let result:Value=req.send_json(json!({"model":model,"messages":[{"role":"system","content":instruction},{"role":"user","content":input}],"max_tokens":350})).map_err(|e|format!("AI request failed. Check model and server. {e}"))?.into_json().map_err(|e|e.to_string())?;
+    let result:Value=req.send_json(json!({"model":model,"messages":[{"role":"system","content":instruction},{"role":"user","content":input}],"max_tokens":1200})).map_err(|e|format!("AI request failed. Check model and server. {e}"))?.into_json().map_err(|e|e.to_string())?;
     parse(&result)
 }
 fn parse(v: &Value) -> Result<String, String> {
@@ -174,7 +180,13 @@ fn local_protocol() {
         .unwrap();
     });
     assert_eq!(
-        generate(ureq::post(&url), "demo".into(), false, "// greet".into()).unwrap(),
+        generate(
+            ureq::post(&url),
+            "demo".into(),
+            "continue",
+            "// greet".into()
+        )
+        .unwrap(),
         "hello()"
     );
     mock.join().unwrap();
