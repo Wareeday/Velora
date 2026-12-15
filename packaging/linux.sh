@@ -1,13 +1,16 @@
 #!/bin/sh
 set -eu
+umask 022
 binary=${1:-target/release/velora}
 dest=${2:-dist}
 stage=$(mktemp -d)
+chmod 755 "$stage"
 mkdir -p "$dest" "$stage/DEBIAN" "$stage/usr/share/applications"
 install -Dm755 "$binary" "$stage/usr/bin/velora"
 install -Dm644 packaging/velora.svg "$stage/usr/share/icons/hicolor/scalable/apps/velora.svg"
 install -Dm644 LICENSE "$stage/usr/share/doc/velora/copyright"
 install -Dm644 README.md "$stage/usr/share/doc/velora/README.md"
+if [ -f THIRD-PARTY.txt ]; then install -Dm644 THIRD-PARTY.txt "$stage/usr/share/doc/velora/THIRD-PARTY.txt"; fi
 cat > "$stage/usr/share/applications/velora.desktop" <<'ENTRY'
 [Desktop Entry]
 Type=Application

@@ -14,5 +14,7 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+mkdir -p "$app/Resources"
+cp LICENSE THIRD-PARTY.txt "$app/Resources/"
 codesign --force --sign - dist/Velora.app
 ditto -c -k --keepParent dist/Velora.app dist/Velora-macOS.zip

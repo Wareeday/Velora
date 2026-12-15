@@ -14,6 +14,10 @@ jobs:
       - run: cargo +stable fmt --check
       - run: cargo +stable test --locked
       - run: cargo +stable build --release --locked
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python packaging/notices.py
       - if: runner.os == 'Linux'
         run: sh packaging/linux.sh
       - if: runner.os == 'macOS'
@@ -22,7 +26,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist
-          Compress-Archive -Path target/release/velora.exe,README.md,LICENSE -DestinationPath dist/Velora-Windows.zip
+          Compress-Archive -Path target/release/velora.exe,README.md,LICENSE,THIRD-PARTY.txt -DestinationPath dist/Velora-Windows.zip
       - uses: actions/upload-artifact@v4
         with:
           name: Velora-${{ runner.os }}-${{ runner.arch }}
