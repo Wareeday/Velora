@@ -1,7 +1,7 @@
 [Setup]
 AppId=Wareeday.Velora
 AppName=Velora
-AppVersion=0.3.0
+AppVersion=0.3.1
 AppPublisher=Wareeday
 AppPublisherURL=https://github.com/Wareeday/Velora
 DefaultDirName={localappdata}\Programs\Velora

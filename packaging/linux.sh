@@ -11,18 +11,10 @@ install -Dm644 packaging/velora.svg "$stage/usr/share/icons/hicolor/scalable/app
 install -Dm644 LICENSE "$stage/usr/share/doc/velora/copyright"
 install -Dm644 README.md "$stage/usr/share/doc/velora/README.md"
 if [ -f THIRD-PARTY.txt ]; then install -Dm644 THIRD-PARTY.txt "$stage/usr/share/doc/velora/THIRD-PARTY.txt"; fi
-cat > "$stage/usr/share/applications/velora.desktop" <<'ENTRY'
-[Desktop Entry]
-Type=Application
-Name=Velora
-Exec=velora
-Icon=velora
-Terminal=false
-Categories=Development;IDE;
-ENTRY
+install -Dm644 packaging/velora.desktop "$stage/usr/share/applications/velora.desktop"
 cat > "$stage/DEBIAN/control" <<META
 Package: velora
-Version: 0.3.0
+Version: 0.3.1
 Architecture: $(dpkg --print-architecture)
 Maintainer: Wareeday <174584195+Wareeday@users.noreply.github.com>
 Depends: libc6 (>= 2.39), libgcc-s1, libgl1, libegl1, libxkbcommon0, libx11-6, libxcb1, libxcursor1, libxi6, libxrandr2, libwayland-client0

@@ -6,7 +6,7 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
@@ -23,6 +23,15 @@ jobs:
           sh packaging/linux.sh
           mv dist/*-linux-amd64.deb dist/Velora-Linux-amd64.deb
           dpkg-deb --info dist/Velora-Linux-amd64.deb
+      - name: Build and launch the Fedora RPM
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD:/workspace" -w /workspace fedora:44 bash -ec '
+            dnf -y install rpm-build desktop-file-utils xorg-x11-server-Xvfb xwininfo mesa-dri-drivers
+            sh packaging/fedora.sh
+            dnf -y install ./dist/Velora-Fedora-x86_64.rpm
+            sh packaging/test-fedora.sh
+          '
       - if: runner.os == 'macOS'
         run: sh packaging/mac.sh
       - if: runner.os == 'Windows'
@@ -41,6 +50,7 @@ jobs:
           path: |
             dist/*.zip
             dist/*.deb
+            dist/*.rpm
             dist/*.exe
             dist/*.dmg
           if-no-files-found: error
@@ -63,7 +73,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd packages
-          for file in Velora-Windows-x64-Setup.exe Velora-Windows.zip Velora-macOS-Apple-Silicon.dmg Velora-macOS.zip Velora-Linux-amd64.deb; do
+          for file in Velora-Windows-x64-Setup.exe Velora-Windows.zip Velora-macOS-Apple-Silicon.dmg Velora-macOS.zip Velora-Linux-amd64.deb Velora-Fedora-x86_64.rpm; do
             test -s "$file"
           done
           unzip -t Velora-Windows.zip

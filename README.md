@@ -17,9 +17,10 @@ Download a ready-to-run app from [GitHub Releases](https://github.com/Wareeday/V
 | --- | --- | --- |
 | Windows x64 | [Setup.exe](https://github.com/Wareeday/Velora/releases/latest/download/Velora-Windows-x64-Setup.exe) · [Portable ZIP](https://github.com/Wareeday/Velora/releases/latest/download/Velora-Windows.zip) | Run Setup or extract the ZIP and launch `velora.exe`. |
 | macOS on Apple silicon | [Disk image](https://github.com/Wareeday/Velora/releases/latest/download/Velora-macOS-Apple-Silicon.dmg) | Open the DMG and drag Velora into Applications. |
+| Fedora x86_64 | [RPM installer](https://github.com/Wareeday/Velora/releases/latest/download/Velora-Fedora-x86_64.rpm) | Open with Software and select **Install**, or run `sudo dnf install ./Velora-Fedora-x86_64.rpm` in the download folder. |
 | Debian or Ubuntu x64 | [Debian package](https://github.com/Wareeday/Velora/releases/latest/download/Velora-Linux-amd64.deb) | Run `sudo apt install ./Velora-Linux-amd64.deb` in the download folder. Requires glibc 2.39 or newer. |
 
-Windows packages are unsigned and macOS packages are ad hoc signed without notarization. Your operating system may block launch. The release includes SHA-256 checksums.
+Windows and Fedora packages are unsigned and macOS packages are ad hoc signed without notarization. Your operating system may block launch. The release includes SHA-256 checksums.
 
 ## Build from source
 
