@@ -27,9 +27,9 @@ pub fn ask(cloud: bool, commit: bool, input: String) -> Result<String, String> {
     custom(
         cloud,
         if commit {
-            "Write one short conventional commit subject. Output the subject only."
+            "Write one short conventional commit subject in English. Output the subject only."
         } else {
-            "Continue code at the cursor. Implement the last comment. Output only new code without markdown or repeated prefix."
+            "Continue code at the cursor. Implement the last comment. Write new comments in English. Output only new code without markdown or repeated prefix."
         },
         input,
     )

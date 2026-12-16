@@ -85,6 +85,7 @@ _=>""
 #[derive(Default)]
 struct Studio {
     assistant: assistant::Assistant,
+    language: assistant::Assistant,
     market: market::Market,
     term: Option<terminal::Terminal>,
     debug: Option<terminal::Terminal>,
@@ -199,10 +200,30 @@ impl Studio {
             ctx.request_repaint();
         });
     }
-    fn valid(&self) -> bool {
+    fn matches_target(&self) -> bool {
         self.target.as_ref().is_some_and(|(i, p, s)| {
-            *i == self.active && self.docs[*i].pos == *p && self.docs[*i].body == *s
-        }) && !self.answer.is_empty()
+            *i == self.active
+                && self
+                    .docs
+                    .get(*i)
+                    .is_some_and(|doc| doc.pos == *p && doc.body == *s)
+        })
+    }
+    fn valid(&self) -> bool {
+        self.matches_target() && !self.answer.is_empty()
+    }
+    fn dismiss(&mut self) {
+        self.pending = None;
+        self.target = None;
+        self.answer.clear();
+        self.commit = false;
+        self.due = None;
+        self.status = "Ready".into();
+    }
+    fn clear_stale(&mut self) {
+        if !self.commit && self.target.is_some() && !self.matches_target() {
+            self.dismiss();
+        }
     }
 }
 impl eframe::App for Studio {
@@ -212,6 +233,7 @@ impl eframe::App for Studio {
 }
 impl Studio {
     fn draw(&mut self, ctx: &Context) {
+        self.clear_stale();
         if let Some(Ok(r)) = self.pending.as_ref().map(|rx| rx.try_recv()) {
             self.pending = None;
             match r {
@@ -253,9 +275,7 @@ impl Studio {
             self.picker = true
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.target = None;
-            self.answer.clear();
-            self.commit = false;
+            self.dismiss();
             self.find = false;
             self.picker = false;
             self.due = None
@@ -331,7 +351,6 @@ impl Studio {
                             .fill(MINT),
                         )
                         .clicked();
-                    ui.weak("v0.3   ");
                 });
             });
         });
@@ -471,7 +490,8 @@ impl Studio {
             ui.add_space(8.);
             ui.separator();
             if self.assistant.tab == 2 {
-                self.assistant
+                self.language.tab = 2;
+                self.language
                     .panel(ui, &mut self.docs, self.active, &self.root, false, "");
                 return;
             }
@@ -542,6 +562,9 @@ impl Studio {
             ui.separator();
             if self.pending.is_some() {
                 ui.spinner();
+                if ui.button("Dismiss request").clicked() {
+                    self.dismiss()
+                }
             }
             if !self.answer.is_empty() {
                 ui.colored_label(
@@ -554,6 +577,10 @@ impl Studio {
                 );
                 if self.valid() {
                     accept |= ui.button("Insert   Tab").clicked()
+                }
+                if ui.button("Dismiss").clicked() {
+                    self.dismiss();
+                    return;
                 }
                 if ui.button("Copy").clicked() {
                     ctx.copy_text(self.answer.clone())
@@ -569,7 +596,7 @@ impl Studio {
         });
         if accept && self.valid() {
             self.docs[self.active].insert(&self.answer);
-            self.answer.clear();
+            self.dismiss();
             self.status = "Inserted".into()
         }
         let ghost = self
@@ -611,7 +638,9 @@ impl Studio {
                 });
                 if let Some(d) = self.docs.get(self.active) {
                     if d.body == d.saved && close {
-                        self.target = None;
+                        if !self.commit {
+                            self.dismiss();
+                        }
                         self.docs.remove(self.active);
                         self.active = self.active.saturating_sub(1);
                     }
@@ -681,7 +710,7 @@ impl Studio {
                                 .desired_rows(32)
                                 .show(ui);
                             if out.response.changed()
-                                && !self.auto
+                                && (!self.auto || self.cloud)
                                 && self.pending.is_none()
                                 && !self.commit
                             {
@@ -699,7 +728,7 @@ impl Studio {
                                     }
                                 }
                             }
-                            if out.response.changed() && self.auto && !self.cloud {
+                            if out.response.changed() && self.auto && !self.cloud && !self.commit {
                                 self.due = Some(
                                     std::time::Instant::now()
                                         + std::time::Duration::from_millis(750),
@@ -756,7 +785,7 @@ impl Studio {
             self.status = "Offline completion · Tab to insert".into();
             ctx.request_repaint();
         }
-        if self.cloud || !self.auto || complete {
+        if self.cloud || !self.auto || complete || self.commit {
             self.due = None
         }
         if let Some(t) = self.due {
@@ -775,24 +804,45 @@ impl Studio {
         }
     }
 }
-fn main() -> eframe::Result {
-    let root = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .canonicalize()
-        .expect("Project folder");
+fn startup(path: PathBuf) -> Studio {
     let mut app = Studio {
         market: market::Market::load(),
-        folder: root.display().to_string(),
-        root: root.clone(),
         status: "Ready".into(),
         ..Default::default()
     };
+    let Ok(path) = path.canonicalize() else {
+        app.status = "Path not found. Choose a project folder.".into();
+        app.picker = true;
+        app.folder = path.display().to_string();
+        app.root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        app.browse(app.root.clone());
+        return app;
+    };
+    let root = if path.is_file() {
+        path.parent().unwrap().to_owned()
+    } else {
+        path.clone()
+    };
+    app.root = root.clone();
+    app.folder = root.display().to_string();
     app.browse(root.clone());
-    if root.join("src/main.rs").is_file() {
+    if path.is_file() {
+        app.open(path)
+    } else if root.join("src/main.rs").is_file()
+        && !root.join("src").is_symlink()
+        && !root.join("src/main.rs").is_symlink()
+    {
         app.open(root.join("src/main.rs"))
     }
+    app
+}
+fn main() -> eframe::Result {
+    let app = startup(
+        std::env::args_os()
+            .nth(1)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(".")),
+    );
     eframe::run_native(
         "Velora",
         eframe::NativeOptions {
@@ -886,4 +936,27 @@ fn offline_completion() {
     doc.body = "customer_id = 1\ncust".into();
     doc.pos = doc.body.chars().count();
     assert_eq!(doc.word_completion().as_deref(), Some("omer_id"));
+}
+
+#[test]
+fn startup_handles_files_and_missing_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("example.py");
+    assert!(startup(file.clone()).picker);
+    fs::write(&file, "print(42)").unwrap();
+    let app = startup(file);
+    assert_eq!(app.root, dir.path().canonicalize().unwrap());
+    assert_eq!(app.docs[0].body, "print(42)");
+}
+#[test]
+fn stale_requests_cannot_reappear() {
+    let mut app = Studio::default();
+    app.docs.push(Doc::default());
+    app.target = Some((0, 0, String::new()));
+    let (tx, rx) = channel();
+    app.pending = Some(rx);
+    app.docs.clear();
+    app.clear_stale();
+    assert!(tx.send(Ok("late".into())).is_err());
+    assert!(!app.valid());
 }
