@@ -18,3 +18,9 @@ mkdir -p "$app/Resources"
 cp LICENSE THIRD-PARTY.txt "$app/Resources/"
 codesign --force --sign - dist/Velora.app
 ditto -c -k --keepParent dist/Velora.app dist/Velora-macOS.zip
+codesign --verify --deep --strict dist/Velora.app
+mkdir -p dist/image
+ditto dist/Velora.app dist/image/Velora.app
+ln -s /Applications dist/image/Applications
+hdiutil create -volname Velora -srcfolder dist/image -format UDZO dist/Velora-macOS-Apple-Silicon.dmg
+hdiutil verify dist/Velora-macOS-Apple-Silicon.dmg

@@ -11,15 +11,15 @@ Velora is a native desktop code editor built in Rust with egui. Edit files, run 
 
 ## Install
 
-Open the latest successful [Native checks run on main](https://github.com/Wareeday/Velora/actions/workflows/ci.yml?query=branch%3Amain). Sign in to GitHub, scroll to **Artifacts**, download the matching package and extract the outer archive.
+Download a ready-to-run app from [GitHub Releases](https://github.com/Wareeday/Velora/releases/latest). No account or Rust installation is required.
 
-| Platform | Package | Launch |
+| Platform | Download | Install |
 | --- | --- | --- |
-| Windows x64 | `Velora-Windows-X64` | Extract the inner ZIP and run `velora.exe`. |
-| Linux x64 | `Velora-Linux-X64` | On Debian or Ubuntu with glibc 2.39 or newer, open a terminal in the extracted folder and run `sudo apt install ./Velora-*-linux-amd64.deb`. Launch Velora from the application menu. |
-| macOS on Apple silicon | `Velora-macOS-ARM64` | Extract the inner ZIP and move `Velora.app` to Applications. |
+| Windows x64 | [Setup.exe](https://github.com/Wareeday/Velora/releases/latest/download/Velora-Windows-x64-Setup.exe) · [Portable ZIP](https://github.com/Wareeday/Velora/releases/latest/download/Velora-Windows.zip) | Run Setup or extract the ZIP and launch `velora.exe`. |
+| macOS on Apple silicon | [Disk image](https://github.com/Wareeday/Velora/releases/latest/download/Velora-macOS-Apple-Silicon.dmg) | Open the DMG and drag Velora into Applications. |
+| Debian or Ubuntu x64 | [Debian package](https://github.com/Wareeday/Velora/releases/latest/download/Velora-Linux-amd64.deb) | Run `sudo apt install ./Velora-Linux-amd64.deb` in the download folder. Requires glibc 2.39 or newer. |
 
-These are development builds. Windows packages are unsigned and macOS packages are ad hoc signed without notarization. Build from source if your system blocks the package or the artifact has expired.
+Windows packages are unsigned and macOS packages are ad hoc signed without notarization. Your operating system may block launch. The release includes SHA-256 checksums.
 
 ## Build from source
 
