@@ -14,6 +14,17 @@ use std::{
 };
 const MINT: Color32 = Color32::from_rgb(100, 232, 198);
 const IRIS: Color32 = Color32::from_rgb(184, 161, 255);
+const MAX_FILE_BYTES: u64 = 2_000_000;
+fn check_save_size(body: &str) -> Result<(), String> {
+    if body.len() as u64 > MAX_FILE_BYTES {
+        return Err(format!(
+            "Not saved: {} bytes exceeds the 2 MB open limit ({} bytes). Shorten the file or split it, then save again.",
+            body.len(),
+            MAX_FILE_BYTES
+        ));
+    }
+    Ok(())
+}
 #[derive(Default)]
 struct Doc {
     path: PathBuf,
@@ -73,6 +84,7 @@ _=>""
     }
     fn save(&mut self) -> Result<(), String> {
         if self.saved != self.body {
+            check_save_size(&self.body)?;
             if fs::read_to_string(&self.path).map_err(|e| e.to_string())? != self.saved {
                 return Err("File changed on disk. Save cancelled.".into());
             }
@@ -143,7 +155,7 @@ impl Studio {
             self.active = i;
             return;
         }
-        if !path.is_file() || path.metadata().map_or(true, |m| m.len() > 2_000_000) {
+        if !path.is_file() || path.metadata().map_or(true, |m| m.len() > MAX_FILE_BYTES) {
             self.status = "Open a text file under 2 MB".into();
             return;
         }
@@ -922,6 +934,27 @@ fn protects_external_edits() {
     doc.body = "second".into();
     assert!(doc.save().is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "external");
+    fs::remove_file(path).unwrap();
+}
+#[test]
+fn refuses_saving_over_open_limit() {
+    assert!(check_save_size(&"a".repeat(MAX_FILE_BYTES as usize)).is_ok());
+    let over = "a".repeat(MAX_FILE_BYTES as usize + 1);
+    let err = check_save_size(&over).unwrap_err();
+    assert!(err.contains(&(MAX_FILE_BYTES + 1).to_string()));
+    assert!(err.contains(&MAX_FILE_BYTES.to_string()));
+    // Byte length, not char count: multibyte text crosses earlier.
+    assert!(check_save_size(&"é".repeat(1_000_001)).is_err());
+    let path = std::env::temp_dir().join(format!("velora-oversize-{}", std::process::id()));
+    fs::write(&path, "small").unwrap();
+    let mut doc = Doc {
+        path: path.clone(),
+        body: over,
+        saved: "small".into(),
+        ..Default::default()
+    };
+    assert!(doc.save().is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "small");
     fs::remove_file(path).unwrap();
 }
 #[test]
